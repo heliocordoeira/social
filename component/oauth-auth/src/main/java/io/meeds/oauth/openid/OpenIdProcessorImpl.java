@@ -602,8 +602,13 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
     }
   }
 
+  // Turi: Jwts.parser() so virou builder (precisando de .build()) a partir do
+  // jjwt 0.12 -- a versao realmente embarcada na imagem oficial do Meeds
+  // (jjwt-api.jar 0.11.5, ver pom do modulo) ainda usa Jwts.parserBuilder()
+  // para isso; Jwts.parser() em 0.11.5 devolve um JwtParser pronto, sem
+  // .build(). Usar parser() aqui quebra em runtime com NoSuchMethodError.
   private Claims parseAndVerifySignedJwt(String jwt) {
-    return Jwts.parser()
+    return Jwts.parserBuilder()
                .setSigningKeyResolver(remoteJwkSigningKeyResolver)
                .requireIssuer(this.issuer)
                .requireAudience(this.clientID)

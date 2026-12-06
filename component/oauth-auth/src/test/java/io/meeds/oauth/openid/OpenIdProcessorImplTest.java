@@ -207,7 +207,7 @@ public class OpenIdProcessorImplTest {
     // resolveSigningKey() rejects the HS256 header before ever checking the signature,
     // so the signing key used here doesn't need to be genuine
     String forgedIdToken = Jwts.builder()
-                                .subject("attacker")
+                                .setSubject("attacker")
                                 .signWith(SignatureAlgorithm.HS256, "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8))
                                 .compact();
     OAuth2AccessToken tokenData = new OAuth2AccessToken("access-token",
@@ -236,7 +236,7 @@ public class OpenIdProcessorImplTest {
     // the UserInfo endpoint answers with an HS256-signed JWT; no
     // exo.oauth.openid.signature.algorithms set: the resolver's fallback allow-list is RS256 only
     String forgedUserInfo = Jwts.builder()
-                                .subject("attacker")
+                                .setSubject("attacker")
                                 .signWith(SignatureAlgorithm.HS256, "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8))
                                 .compact();
     HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);

@@ -85,7 +85,7 @@ public class RemoteJwkSigningKeyResolverTest {
 
     RemoteJwkSigningKeyResolver resolver = new RemoteJwkSigningKeyResolver(WELL_KNOWN_URL, CLIENT_SECRET);
 
-    Key key = resolver.resolveSigningKey(header, (byte[]) null);
+    Key key = resolver.resolveSigningKey(header, (String) null);
 
     assertInstanceOf(SecretKeySpec.class, key);
     assertEquals("HmacSHA256", key.getAlgorithm());
@@ -112,7 +112,7 @@ public class RemoteJwkSigningKeyResolverTest {
 
     RemoteJwkSigningKeyResolver resolver = new RemoteJwkSigningKeyResolver(WELL_KNOWN_URL, CLIENT_SECRET);
 
-    assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (byte[]) null));
+    assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (String) null));
   }
 
   @Test
@@ -154,7 +154,7 @@ public class RemoteJwkSigningKeyResolverTest {
     RemoteJwkSigningKeyResolver resolver = new RemoteJwkSigningKeyResolver(wellKnownUrl(directory, "RS256", "HS256"),
                                                                            CLIENT_SECRET);
 
-    assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (byte[]) null));
+    assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (String) null));
     assertEquals(Set.of("RS256"), resolver.getCachedAllowedAlgorithms());
   }
 
@@ -165,7 +165,7 @@ public class RemoteJwkSigningKeyResolverTest {
     RemoteJwkSigningKeyResolver resolver = new RemoteJwkSigningKeyResolver(wellKnownUrl(directory, "RS256", "HS256"),
                                                                            CLIENT_SECRET);
 
-    assertInstanceOf(SecretKeySpec.class, resolver.resolveSigningKey(header, (byte[]) null));
+    assertInstanceOf(SecretKeySpec.class, resolver.resolveSigningKey(header, (String) null));
     assertEquals(Set.of("HS256"), resolver.getCachedAllowedAlgorithms());
   }
 
@@ -198,7 +198,7 @@ public class RemoteJwkSigningKeyResolverTest {
     RemoteJwkSigningKeyResolver resolver = new RemoteJwkSigningKeyResolver(wellKnownUrl(directory, "ES256"),
                                                                            CLIENT_SECRET);
 
-    assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (byte[]) null));
+    assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (String) null));
     assertEquals(Set.of(), resolver.getCachedAllowedAlgorithms());
   }
 
@@ -237,7 +237,7 @@ public class RemoteJwkSigningKeyResolverTest {
                                                                                         new JSONArray().put(rsaKey)),
                                                                            CLIENT_SECRET);
 
-    Key key = resolver.resolveSigningKey(header, (byte[]) null);
+    Key key = resolver.resolveSigningKey(header, (String) null);
 
     assertInstanceOf(RSAPublicKey.class, key);
     assertArrayEquals(rsaPublicKey.getEncoded(), key.getEncoded());
@@ -251,7 +251,7 @@ public class RemoteJwkSigningKeyResolverTest {
                                                                            CLIENT_SECRET);
 
     SignatureException exception = assertThrows(SignatureException.class,
-                                                () -> resolver.resolveSigningKey(header, (byte[]) null));
+                                                () -> resolver.resolveSigningKey(header, (String) null));
     assertTrue(exception.getMessage().contains("[RS256]"), exception.getMessage());
     assertTrue(exception.getMessage().contains(SIGNATURE_ALGORITHMS_PROPERTY), exception.getMessage());
   }
@@ -267,7 +267,7 @@ public class RemoteJwkSigningKeyResolverTest {
     appender.start();
     logger.addAppender(appender);
     try {
-      assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (byte[]) null));
+      assertThrows(SignatureException.class, () -> resolver.resolveSigningKey(header, (String) null));
     } finally {
       logger.detachAppender(appender);
     }

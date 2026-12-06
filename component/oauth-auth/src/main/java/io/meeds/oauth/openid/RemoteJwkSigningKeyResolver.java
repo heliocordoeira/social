@@ -93,13 +93,18 @@ public class RemoteJwkSigningKeyResolver implements SigningKeyResolver {
     this.clientSecret = clientSecret;
   }
 
+  // Turi: a interface SigningKeyResolver do jjwt 0.11.5 (versao realmente
+  // embarcada na imagem oficial, ver pom do modulo) ainda usa
+  // resolveSigningKey(JwsHeader, String) para o payload em texto puro; a
+  // variante com byte[] so existe a partir do jjwt 0.12. Usar byte[] aqui
+  // nao compila contra 0.11.5 (nao sobrescreve o metodo abstrato real).
   @Override
   public Key resolveSigningKey(JwsHeader header, Claims claims) {
     return resolveSigningKey(header);
   }
 
   @Override
-  public Key resolveSigningKey(JwsHeader header, byte[] plaintext) {
+  public Key resolveSigningKey(JwsHeader header, String payload) {
     return resolveSigningKey(header);
   }
 

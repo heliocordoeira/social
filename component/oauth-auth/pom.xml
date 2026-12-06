@@ -97,17 +97,28 @@
     </dependency>
 
     <!-- Json Web Token -->
+    <!-- Turi: versao pinada explicitamente em 0.11.5 para bater com o jjwt-api.jar /
+         jjwt-impl.jar / jjwt-jackson.jar REALMENTE embarcados na imagem oficial
+         meedsio/meeds:7.2.0_0 (confirmado via pom.properties dentro do jar em
+         /opt/meeds/lib/). O parent/BOM deste modulo (develop/7.3.x-SNAPSHOT)
+         resolve 0.13.0 por padrao, que mudou a API publica (Jwts.parser()
+         passou a devolver JwtParserBuilder em vez de JwtParser), e isso ja
+         derrubou o fluxo OIDC em producao com NoSuchMethodError. Nao remova
+         este pin sem confirmar a versao real do jjwt na imagem base em uso. -->
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-api</artifactId>
+      <version>0.11.5</version>
     </dependency>
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-impl</artifactId>
+      <version>0.11.5</version>
     </dependency>
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-jackson</artifactId>
+      <version>0.11.5</version>
     </dependency>
 
     <dependency>
