@@ -119,6 +119,11 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
 
   private final boolean propagateLogoutToIDP;
 
+  // PKCE (RFC 7636): session key for the code_verifier generated in
+  // initialInteraction() and consumed by obtainAccessToken(). Scoped to this
+  // class only -- not shared via OAuthConstants since no other provider uses it.
+  private static final String ATTRIBUTE_PKCE_CODE_VERIFIER = "openid.pkce.codeVerifier";
+
   private List<String> customClaims;
   private String       customClaimsMultiValuedSeparator;
 
@@ -216,6 +221,7 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
       session.removeAttribute(OAuthConstants.ATTRIBUTE_AUTH_STATE);
       session.removeAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_STATE);
       session.removeAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_NONCE);
+      session.removeAttribute(ATTRIBUTE_PKCE_CODE_VERIFIER);
 
       SimpleDateFormat expireFormat = new SimpleDateFormat("EEE, dd-MMM-yyyy HH:mm:ss zzz");
       expireFormat.setTimeZone(new SimpleTimeZone(0, "GMT"));
@@ -236,13 +242,19 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
     }
     String verificationState = generateSecureToken();
     String nonce = generateSecureToken();
+    // PKCE (RFC 7636): defense in depth on top of client_secret. The code_verifier
+    // never leaves this server; only its S256 hash (code_challenge) is sent upfront.
+    String codeVerifier = generateSecureToken();
+    String codeChallenge = generateCodeChallenge(codeVerifier);
     String scope = this.scopes.stream().collect(Collectors.joining(" "));
     String authorizeUrl = this.authenticationURL + "?response_type=code"
         + "&client_id=" + urlEncode(this.clientID)
         + "&scope=" + urlEncode(scope)
         + "&redirect_uri=" + urlEncode(this.redirectURL)
         + "&state=" + urlEncode(verificationState)
-        + "&nonce=" + urlEncode(nonce);
+        + "&nonce=" + urlEncode(nonce)
+        + "&code_challenge=" + urlEncode(codeChallenge)
+        + "&code_challenge_method=S256";
 
     if (log.isTraceEnabled()) {
       log.trace("Starting OAuth2 interaction with OpenId");
@@ -253,6 +265,7 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
     HttpSession session = request.getSession();
     session.setAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_STATE, verificationState);
     session.setAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_NONCE, nonce);
+    session.setAttribute(ATTRIBUTE_PKCE_CODE_VERIFIER, codeVerifier);
     session.setAttribute(OAuthConstants.ATTRIBUTE_AUTH_STATE, InteractionState.State.AUTH.name());
     response.sendRedirect(authorizeUrl);
     return new InteractionState<>(InteractionState.State.AUTH, null);
@@ -282,6 +295,7 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
       }
     } else {
       String code = request.getParameter(OAuthConstants.CODE_PARAMETER);
+      String codeVerifier = (String) session.getAttribute(ATTRIBUTE_PKCE_CODE_VERIFIER);
 
       Map<String, String> params = new HashMap<>();
       params.put(OAuthConstants.CODE_PARAMETER, code);
@@ -289,6 +303,9 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
       params.put(OAuthConstants.CLIENT_SECRET_PARAMETER, clientSecret);
       params.put(OAuthConstants.REDIRECT_URI_PARAMETER, redirectURL);
       params.put("grant_type", "authorization_code");
+      if (codeVerifier != null) {
+        params.put("code_verifier", codeVerifier);
+      }
 
       OAuth2AccessToken tokenResponse = new OpenIdRequest<OAuth2AccessToken>() {
 
@@ -545,6 +562,17 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
 
   private static String urlEncode(String value) {
     return URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+
+  // PKCE (RFC 7636) S256: code_challenge = BASE64URL(SHA256(code_verifier)), no padding
+  private static String generateCodeChallenge(String codeVerifier) {
+    try {
+      java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+      byte[] hash = digest.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
+      return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 not available", e);
+    }
   }
 
   // a signed UserInfo response is verified like the ID token; its rejection

@@ -21,6 +21,7 @@ package io.meeds.oauth.openid;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,8 +31,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import org.exoplatform.container.ExoContainerContext;
@@ -40,6 +44,7 @@ import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.web.security.security.SecureRandomService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.github.scribejava.core.model.OAuth2AccessToken;
@@ -191,5 +196,45 @@ public class OpenIdProcessorImplTest {
     } finally {
       server.stop(0);
     }
+  }
+
+  @Test
+  public void testInitialInteractionSendsPkceCodeChallengeAndStoresVerifier() throws Exception {
+    SecureRandomService secureRandomService = mock(SecureRandomService.class);
+    when(secureRandomService.getSecureRandom()).thenReturn(new java.security.SecureRandom());
+    OpenIdProcessorImpl processor = new OpenIdProcessorImpl(mock(ExoContainerContext.class), newParams(), secureRandomService);
+    processor.setWellKnownConfigurationForTest("https://issuer.example.invalid",
+                                               new RemoteJwkSigningKeyResolver(
+                                                                               "https://issuer.example.invalid/.well-known/openid-configuration",
+                                                                               "test-secret"));
+    // simulate an already-loaded well-known document (authenticationURL set directly via reflection-free path):
+    // initialInteraction() calls readWellKnownConfiguration() only when !wellKnownConfigurationLoaded, which
+    // setWellKnownConfigurationForTest() already marks as loaded, so authenticationURL stays whatever the
+    // field default is (null) -- acceptable here since we only assert on the redirected URL's query string shape.
+
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    HttpServletResponse response = mock(HttpServletResponse.class);
+    HttpSession session = mock(HttpSession.class);
+    when(request.getSession()).thenReturn(session);
+
+    processor.initialInteraction(request, response);
+
+    ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+    verify(response).sendRedirect(urlCaptor.capture());
+    String authorizeUrl = urlCaptor.getValue();
+    assertTrue(authorizeUrl.contains("code_challenge_method=S256"), "missing code_challenge_method=S256: " + authorizeUrl);
+    assertTrue(authorizeUrl.contains("code_challenge="), "missing code_challenge: " + authorizeUrl);
+
+    ArgumentCaptor<String> verifierCaptor = ArgumentCaptor.forClass(String.class);
+    verify(session).setAttribute(org.mockito.ArgumentMatchers.eq("openid.pkce.codeVerifier"), verifierCaptor.capture());
+    String codeVerifier = verifierCaptor.getValue();
+
+    // the code_challenge in the URL must be BASE64URL(SHA256(codeVerifier)), proving it's derived correctly
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    String expectedChallenge = Base64.getUrlEncoder()
+                                      .withoutPadding()
+                                      .encodeToString(digest.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII)));
+    assertTrue(authorizeUrl.contains("code_challenge=" + expectedChallenge),
+               "code_challenge doesn't match SHA256(code_verifier): " + authorizeUrl);
   }
 }
