@@ -215,13 +215,18 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
 
       return initialInteraction(request, response);
     } else if (state.equals(InteractionState.State.AUTH.name())) {
-      OAuth2AccessToken tokenResponse = obtainAccessToken(request);
-      OpenIdAccessTokenContext accessTokenContext = validateTokenAndUpdateScopes(new OpenIdAccessTokenContext(tokenResponse), request);
-      // // Clear session attributes
-      session.removeAttribute(OAuthConstants.ATTRIBUTE_AUTH_STATE);
-      session.removeAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_STATE);
-      session.removeAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_NONCE);
-      session.removeAttribute(ATTRIBUTE_PKCE_CODE_VERIFIER);
+      OAuth2AccessToken tokenResponse;
+      OpenIdAccessTokenContext accessTokenContext;
+      try {
+        tokenResponse = obtainAccessToken(request);
+        accessTokenContext = validateTokenAndUpdateScopes(new OpenIdAccessTokenContext(tokenResponse), request);
+      } catch (RuntimeException e) {
+        // any failure past this point (rejected code/state/PKCE, bad signature,
+        // nonce mismatch) ends the attempt -- nothing here is safe to reuse
+        clearOAuthSessionAttributes(session);
+        throw e;
+      }
+      clearOAuthSessionAttributes(session);
 
       SimpleDateFormat expireFormat = new SimpleDateFormat("EEE, dd-MMM-yyyy HH:mm:ss zzz");
       expireFormat.setTimeZone(new SimpleTimeZone(0, "GMT"));
@@ -551,6 +556,16 @@ public class OpenIdProcessorImpl implements OpenIdProcessor, Startable {
   private void addScopesFromString(String scope, Set<String> scopesToBuild) {
     String[] scopesParts = scope.split(" ");
     Collections.addAll(scopesToBuild, scopesParts);
+  }
+
+  // Single-use per authentication attempt: on success (caller already reads what
+  // it needs first) or on any failure, none of these are safe to reuse for a retry
+  // (the IdP's authorization code is itself single-use), so every exit path clears them.
+  private void clearOAuthSessionAttributes(HttpSession session) {
+    session.removeAttribute(OAuthConstants.ATTRIBUTE_AUTH_STATE);
+    session.removeAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_STATE);
+    session.removeAttribute(OAuthConstants.ATTRIBUTE_VERIFICATION_NONCE);
+    session.removeAttribute(ATTRIBUTE_PKCE_CODE_VERIFIER);
   }
 
   // Generate a URL-safe random token with enough entropy for use as an OIDC nonce/state value
