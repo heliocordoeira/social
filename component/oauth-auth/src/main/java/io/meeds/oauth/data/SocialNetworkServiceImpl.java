@@ -93,27 +93,80 @@ public class SocialNetworkServiceImpl implements SocialNetworkService, OAuthCode
     }
   }
 
+  // Turi: um login SSO real em producao disparou um deadlock transitorio do
+  // MySQL (InnoDB) exatamente nesta gravacao -- jbid_io_attr recebe varios
+  // INSERTs/UPDATEs de uma vez (o id_token/access_token sao fragmentados em
+  // varios atributos "chunk" por OAuthPersistenceUtils.saveLongAttribute).
+  // O proprio MySQL recomenda "try restarting transaction" para esse tipo de
+  // erro -- retry limitado e seguro aqui porque a operacao inteira (ler o
+  // perfil, aplicar os atributos, salvar) e idempotente: cada chunk e
+  // sobrescrito pelo nome, e os chunks sobressalentes de uma gravacao
+  // anterior mais longa sao explicitamente limpos (ver
+  // OAuthPersistenceUtils.saveLongAttribute) -- repetir a operacao do zero
+  // nao duplica nada e nao cria usuario novo.
+  private static final int MAX_DEADLOCK_RETRY_ATTEMPTS = 3;
+
   @Override
   public <T extends AccessTokenContext> void updateOAuthAccessToken(OAuthProviderType<T> oauthProviderType, String username,
                                                                     T accessToken) {
-    begin();
-    try {
-      UserProfileHandler userProfileHandler = organizationService.getUserProfileHandler();
-      UserProfile userProfile = userProfileHandler.findUserProfileByName(username);
-      if (userProfile == null) {
-        userProfile = userProfileHandler.createUserProfileInstance(username);
+    for (int attempt = 1; attempt <= MAX_DEADLOCK_RETRY_ATTEMPTS; attempt++) {
+      begin();
+      try {
+        UserProfileHandler userProfileHandler = organizationService.getUserProfileHandler();
+        UserProfile userProfile = userProfileHandler.findUserProfileByName(username);
+        if (userProfile == null) {
+          userProfile = userProfileHandler.createUserProfileInstance(username);
+        }
+
+        OAuthProviderProcessor<T> oauthProviderProcessor = oauthProviderType.getOauthProviderProcessor();
+        oauthProviderProcessor.saveAccessTokenAttributesToUserProfile(userProfile, this, accessToken);
+
+        userProfileHandler.saveUserProfile(userProfile, true);
+        return;
+      } catch (OAuthException oauthEx) {
+        throw oauthEx;
+      } catch (Exception e) {
+        if (attempt < MAX_DEADLOCK_RETRY_ATTEMPTS && isTransientLockContention(e)) {
+          log.warn("Transient DB lock contention while saving OAuth access token for '" + username
+              + "', retrying (attempt " + attempt + "/" + MAX_DEADLOCK_RETRY_ATTEMPTS + ")");
+          sleepBeforeRetry(attempt);
+          continue;
+        }
+        throw new OAuthException(OAuthExceptionCode.PERSISTENCE_ERROR, e);
+      } finally {
+        end();
       }
+    }
+  }
 
-      OAuthProviderProcessor<T> oauthProviderProcessor = oauthProviderType.getOauthProviderProcessor();
-      oauthProviderProcessor.saveAccessTokenAttributesToUserProfile(userProfile, this, accessToken);
+  // Walks the cause chain for "deadlock"/"lock wait timeout" wording instead of
+  // catching a specific Hibernate/JDBC exception class: this module doesn't
+  // declare those as compile dependencies, and pinning to the wrong version of
+  // a vendor-provided library already broke this SSO flow twice (bytecode
+  // target, then jjwt) -- matching on the driver-agnostic error message is
+  // deliberately the more conservative choice here.
+  // Visibilidade de pacote (nao private) de proposito: permite um teste JUnit
+  // direto e minimo (TestIsTransientLockContention, mesmo pacote) sem precisar
+  // de reflection nem subir o container completo so para exercitar esta logica
+  // pura de decisao.
+  static boolean isTransientLockContention(Throwable t) {
+    for (Throwable cause = t; cause != null; cause = cause.getCause()) {
+      String message = cause.getMessage();
+      if (message != null) {
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("deadlock") || lower.contains("lock wait timeout")) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
-      userProfileHandler.saveUserProfile(userProfile, true);
-    } catch (OAuthException oauthEx) {
-      throw oauthEx;
-    } catch (Exception e) {
-      throw new OAuthException(OAuthExceptionCode.PERSISTENCE_ERROR, e);
-    } finally {
-      end();
+  private static void sleepBeforeRetry(int attempt) {
+    try {
+      Thread.sleep(50L * attempt);
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
     }
   }
 
